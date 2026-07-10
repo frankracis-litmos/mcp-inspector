@@ -109,15 +109,18 @@ interface UseConnectionOptions {
 // passes them in as `init.headers` to the custom `fetch` we provide. Those
 // must win over our own static headers, or a refreshed token gets
 // overwritten by the stale one we captured when the connection was set up.
+// Returns a Headers instance (not a plain object) so later `.set()` calls
+// stay case-insensitive — a plain object with both "Accept" and "accept"
+// keys gets sent as two separate, comma-joined header values by fetch().
 function mergeRequestHeaders(
   base: Record<string, string>,
   override?: HeadersInit,
-): Record<string, string> {
+): Headers {
   const merged = new Headers(base);
   if (override) {
     new Headers(override).forEach((value, key) => merged.set(key, value));
   }
-  return Object.fromEntries(merged.entries());
+  return merged;
 }
 
 export function useConnection({
@@ -611,7 +614,7 @@ export function useConnection({
                 // GET requests (such as OAuth metadata discovery) must not
                 // include Content-Type, as some servers reject it with 415.
                 if (init?.body) {
-                  mergedHeaders["content-type"] = "application/json";
+                  mergedHeaders.set("content-type", "application/json");
                 }
                 const response = await fetch(url, {
                   ...init,
@@ -639,12 +642,15 @@ export function useConnection({
                   requestHeaders,
                   init?.headers,
                 );
-                mergedHeaders["Accept"] = "text/event-stream, application/json";
+                mergedHeaders.set(
+                  "Accept",
+                  "text/event-stream, application/json",
+                );
                 // Only set Content-Type on requests with a body (e.g. POST).
                 // GET requests (such as OAuth metadata discovery) must not
                 // include Content-Type, as some servers reject it with 415.
                 if (init?.body) {
-                  mergedHeaders["Content-Type"] = "application/json";
+                  mergedHeaders.set("Content-Type", "application/json");
                 }
                 const response = await fetch(url, {
                   ...init,
