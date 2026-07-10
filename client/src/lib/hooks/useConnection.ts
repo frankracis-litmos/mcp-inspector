@@ -104,6 +104,22 @@ interface UseConnectionOptions {
   metadata?: Record<string, string>;
 }
 
+// The MCP SDK transport recomputes headers (including a freshly refreshed
+// OAuth Authorization header) on every request via `_commonHeaders()`, and
+// passes them in as `init.headers` to the custom `fetch` we provide. Those
+// must win over our own static headers, or a refreshed token gets
+// overwritten by the stale one we captured when the connection was set up.
+function mergeRequestHeaders(
+  base: Record<string, string>,
+  override?: HeadersInit,
+): Record<string, string> {
+  const merged = new Headers(base);
+  if (override) {
+    new Headers(override).forEach((value, key) => merged.set(key, value));
+  }
+  return Object.fromEntries(merged.entries());
+}
+
 export function useConnection({
   transportType,
   command,
@@ -526,19 +542,19 @@ export function useConnection({
       );
 
       if (needsOAuthToken) {
-        const oauthToken = (await serverAuthProvider.tokens())?.access_token;
-        if (oauthToken) {
-          // Add the OAuth token
-          finalHeaders = [
-            // Remove any existing Authorization headers with empty tokens
-            ...finalHeaders.filter((header) => !isEmptyAuthHeader(header)),
-            {
-              name: "Authorization",
-              value: `Bearer ${oauthToken}`,
-              enabled: true,
-            },
-          ];
-        }
+        // Do NOT bake a static Authorization header here. The transport is
+        // constructed with `authProvider: serverAuthProvider` below, which
+        // makes the SDK call `authProvider.tokens()` fresh on every request
+        // (including retries after a 401 triggers a token refresh). If we
+        // instead snapshot the token once here and pass it through
+        // `requestInit.headers`, that stale value gets merged in *after*
+        // the SDK's freshly-refreshed Authorization header and clobbers it
+        // (see useConnection's fetch wrappers below) — every retry after a
+        // refresh would keep using the old, now-invalid, access token.
+        // Just drop any leftover empty placeholder header instead.
+        finalHeaders = finalHeaders.filter(
+          (header) => !isEmptyAuthHeader(header),
+        );
       }
 
       // Process all enabled custom headers
@@ -587,7 +603,10 @@ export function useConnection({
                 url: string | URL | globalThis.Request,
                 init?: RequestInit,
               ) => {
-                const mergedHeaders = { ...requestHeaders };
+                const mergedHeaders = mergeRequestHeaders(
+                  requestHeaders,
+                  init?.headers,
+                );
                 // Only set Content-Type on requests with a body (e.g. POST).
                 // GET requests (such as OAuth metadata discovery) must not
                 // include Content-Type, as some servers reject it with 415.
@@ -616,7 +635,10 @@ export function useConnection({
                 url: string | URL | globalThis.Request,
                 init?: RequestInit,
               ) => {
-                const mergedHeaders = { ...requestHeaders };
+                const mergedHeaders = mergeRequestHeaders(
+                  requestHeaders,
+                  init?.headers,
+                );
                 mergedHeaders["Accept"] = "text/event-stream, application/json";
                 // Only set Content-Type on requests with a body (e.g. POST).
                 // GET requests (such as OAuth metadata discovery) must not
@@ -625,8 +647,8 @@ export function useConnection({
                   mergedHeaders["Content-Type"] = "application/json";
                 }
                 const response = await fetch(url, {
-                  headers: mergedHeaders,
                   ...init,
+                  headers: mergedHeaders,
                 });
 
                 // Capture protocol-related headers from response
@@ -682,7 +704,10 @@ export function useConnection({
                 ) =>
                   fetch(url, {
                     ...init,
-                    headers: { ...headers, ...proxyHeaders },
+                    headers: mergeRequestHeaders(
+                      { ...headers, ...proxyHeaders },
+                      init?.headers,
+                    ),
                   }),
               },
               requestInit: {
@@ -713,7 +738,10 @@ export function useConnection({
                 ) =>
                   fetch(url, {
                     ...init,
-                    headers: { ...headers, ...proxyHeaders },
+                    headers: mergeRequestHeaders(
+                      { ...headers, ...proxyHeaders },
+                      init?.headers,
+                    ),
                   }),
               },
               requestInit: {
@@ -735,7 +763,10 @@ export function useConnection({
                 ) =>
                   fetch(url, {
                     ...init,
-                    headers: { ...headers, ...proxyHeaders },
+                    headers: mergeRequestHeaders(
+                      { ...headers, ...proxyHeaders },
+                      init?.headers,
+                    ),
                   }),
               },
               requestInit: {
