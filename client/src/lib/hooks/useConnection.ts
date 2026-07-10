@@ -610,10 +610,14 @@ export function useConnection({
                   requestHeaders,
                   init?.headers,
                 );
-                // Only set Content-Type on requests with a body (e.g. POST).
-                // GET requests (such as OAuth metadata discovery) must not
-                // include Content-Type, as some servers reject it with 415.
-                if (init?.body) {
+                // Only default Content-Type on requests with a body (e.g.
+                // POST) that don't already specify one. GET requests (such
+                // as OAuth metadata discovery) must not include Content-Type,
+                // as some servers reject it with 415. And requests that
+                // already set their own Content-Type (e.g. the SDK's OAuth
+                // token exchange, which uses
+                // application/x-www-form-urlencoded) must not be overridden.
+                if (init?.body && !mergedHeaders.has("content-type")) {
                   mergedHeaders.set("content-type", "application/json");
                 }
                 const response = await fetch(url, {
@@ -642,14 +646,23 @@ export function useConnection({
                   requestHeaders,
                   init?.headers,
                 );
-                mergedHeaders.set(
-                  "Accept",
-                  "text/event-stream, application/json",
-                );
-                // Only set Content-Type on requests with a body (e.g. POST).
-                // GET requests (such as OAuth metadata discovery) must not
-                // include Content-Type, as some servers reject it with 415.
-                if (init?.body) {
+                // Only default Accept/Content-Type when the caller hasn't
+                // already set their own — e.g. the SDK's OAuth token
+                // exchange sets Accept: application/json and
+                // Content-Type: application/x-www-form-urlencoded, and
+                // those must not be overridden with the MCP protocol's
+                // defaults.
+                if (!mergedHeaders.has("Accept")) {
+                  mergedHeaders.set(
+                    "Accept",
+                    "text/event-stream, application/json",
+                  );
+                }
+                // Only default Content-Type on requests with a body (e.g.
+                // POST) that don't already specify one. GET requests (such
+                // as OAuth metadata discovery) must not include Content-Type,
+                // as some servers reject it with 415.
+                if (init?.body && !mergedHeaders.has("Content-Type")) {
                   mergedHeaders.set("Content-Type", "application/json");
                 }
                 const response = await fetch(url, {
